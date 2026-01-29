@@ -58,7 +58,7 @@ kubectl oidc-login logout
 - [Architecture](ARCHITECTURE.md)
 - [Project Plan](PROJECT_PLAN.md)
 - [Device Flow Details](docs/DEVICE_FLOW.md)
-- [Keycloak Setup Guide](docs/KEYCLOAK_SETUP.md) (coming soon)
+- [Keycloak Setup Guide](docs/KEYCLOAK_SETUP.md)
 
 ## Building from Source
 
