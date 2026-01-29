@@ -1,0 +1,20 @@
+# Example configuration for kubectl-oidc-login
+
+keycloak:
+  # Keycloak issuer URL (realm URL)
+  issuer_url: https://keycloak.example.com/realms/kubernetes
+  
+  # OAuth2 client ID
+  client_id: kubectl-oidc
+
+auth:
+  # Authentication mode: "oidc" or "direct"
+  # - oidc: Uses OIDC auth provider (requires cluster OIDC configuration)
+  # - direct: Injects bearer token directly (works without cluster OIDC)
+  mode: oidc
+  
+  # Enable automatic token refresh
+  auto_refresh: true
+  
+  # Token cache file path (optional, defaults to ~/.kube/keycloak-tokens)
+  cache_path: ~/.kube/keycloak-tokens
