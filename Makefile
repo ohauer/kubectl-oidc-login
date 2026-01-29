@@ -2,11 +2,21 @@
 
 BINARY_NAME=kubectl-oidc-login
 SETUP_BINARY=setup-keycloak
-VERSION?=dev
+VERSION?=0.1-alpha0
 BUILD_DIR=bin
 GO=go
 GOFLAGS=-v
-LDFLAGS=-ldflags "-X main.Version=$(VERSION)"
+
+# Build information
+BUILD_DATE=$(shell date -u '+%Y-%m-%d_%H:%M:%S')
+GIT_COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+
+# For development builds, use date+commit; for releases use VERSION
+ifeq ($(VERSION),dev)
+	LDFLAGS=-ldflags "-X main.Version=dev -X main.BuildDate=$(BUILD_DATE) -X main.GitCommit=$(GIT_COMMIT)"
+else
+	LDFLAGS=-ldflags "-X main.Version=$(VERSION) -X main.BuildDate=$(BUILD_DATE) -X main.GitCommit=$(GIT_COMMIT)"
+endif
 
 all: lint test build
 

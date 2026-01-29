@@ -30,24 +30,31 @@ import (
 	"golang.org/x/oauth2"
 )
 
-var Version = "dev"
+var (
+	Version   = "dev"
+	BuildDate = "unknown"
+	GitCommit = "unknown"
+)
 
 var (
 	configPath     string
 	kubeconfigPath string
 	userName       string
+	debugMode      bool
 )
 
 func main() {
 	rootCmd := &cobra.Command{
-		Use:   "kubectl-oidc-login",
-		Short: "Authenticate to Kubernetes using Keycloak device flow",
-		Long:  "kubectl plugin for authenticating to Kubernetes clusters using Keycloak via OAuth 2.0 Device Authorization Grant flow",
+		Use:     "kubectl-oidc-login",
+		Short:   "Authenticate to Kubernetes using Keycloak device flow",
+		Long:    "kubectl plugin for authenticating to Kubernetes clusters using Keycloak via OAuth 2.0 Device Authorization Grant flow",
+		Version: getVersion(),
 	}
 
 	rootCmd.PersistentFlags().StringVar(&configPath, "config", "", "Config file path (default: ~/.kube/oidc-login-config.yaml)")
 	rootCmd.PersistentFlags().StringVar(&kubeconfigPath, "kubeconfig", "", "Kubeconfig file path (default: ~/.kube/config)")
 	rootCmd.PersistentFlags().StringVar(&userName, "user", "keycloak-user", "Username in kubeconfig")
+	rootCmd.PersistentFlags().BoolVar(&debugMode, "debug", false, "Enable debug output")
 
 	rootCmd.AddCommand(loginCmd())
 	rootCmd.AddCommand(logoutCmd())
@@ -60,15 +67,35 @@ func main() {
 	}
 }
 
+func getVersion() string {
+	if Version == "dev" {
+		// Development build: show date and commit
+		return fmt.Sprintf("dev (built: %s, commit: %s)", BuildDate, GitCommit)
+	}
+	// Release build: show version
+	return Version
+}
+
+func debugLog(format string, args ...interface{}) {
+	if debugMode {
+		fmt.Fprintf(os.Stderr, "[DEBUG] "+format+"\n", args...)
+	}
+}
+
 func loginCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "login",
 		Short: "Authenticate via device flow",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			debugLog("Loading configuration from: %s", configPath)
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
+
+			debugLog("Keycloak issuer: %s", cfg.Keycloak.IssuerURL)
+			debugLog("Client ID: %s", cfg.Keycloak.ClientID)
+			debugLog("Auth mode: %s", cfg.Auth.Mode)
 
 			// Initialize device flow client
 			client := deviceflow.NewClient(cfg.Keycloak.IssuerURL, cfg.Keycloak.ClientID)
@@ -83,6 +110,8 @@ func loginCmd() *cobra.Command {
 				return fmt.Errorf("failed to request device code: %w", err)
 			}
 
+			debugLog("Device code received, expires in %d seconds", authResp.ExpiresIn)
+
 			// Display instructions
 			fmt.Println(deviceflow.DisplayUserInstructions(authResp))
 
@@ -93,6 +122,7 @@ func loginCmd() *cobra.Command {
 				return fmt.Errorf("failed to get token: %w", err)
 			}
 
+			debugLog("Token received, expires in %d seconds", tokenResp.ExpiresIn)
 			fmt.Println("✓ Authentication successful!")
 
 			// Save tokens to cache
@@ -115,10 +145,12 @@ func loginCmd() *cobra.Command {
 				return fmt.Errorf("failed to save tokens: %w", err)
 			}
 
+			debugLog("Tokens saved to: %s", cfg.Auth.CachePath)
 			fmt.Printf("Tokens saved to: %s\n", cfg.Auth.CachePath)
 
 			// Update kubeconfig
 			if cfg.Auth.Mode == "oidc" {
+				debugLog("Configuring OIDC mode")
 				oidcConfig := &kubeconfig.OIDCConfig{
 					IssuerURL:    cfg.Keycloak.IssuerURL,
 					ClientID:     cfg.Keycloak.ClientID,
@@ -132,6 +164,7 @@ func loginCmd() *cobra.Command {
 
 				fmt.Println("✓ Kubeconfig updated (OIDC mode)")
 			} else {
+				debugLog("Configuring direct token mode")
 				if err := kubeconfig.InjectBearerToken(kubeconfigPath, userName, tokenResp.AccessToken); err != nil {
 					return fmt.Errorf("failed to inject bearer token: %w", err)
 				}
@@ -150,11 +183,13 @@ func logoutCmd() *cobra.Command {
 		Use:   "logout",
 		Short: "Clear cached tokens",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			debugLog("Loading configuration")
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
 
+			debugLog("Clearing token cache: %s", cfg.Auth.CachePath)
 			tokenCache := token.NewCache(cfg.Auth.CachePath, nil)
 			if err := tokenCache.Clear(); err != nil {
 				return fmt.Errorf("failed to clear token cache: %w", err)
@@ -163,6 +198,7 @@ func logoutCmd() *cobra.Command {
 			fmt.Println("✓ Token cache cleared")
 
 			// Optionally remove user from kubeconfig
+			debugLog("Removing user from kubeconfig: %s", userName)
 			if err := kubeconfig.RemoveUser(kubeconfigPath, userName); err != nil {
 				fmt.Printf("Warning: failed to remove user from kubeconfig: %v\n", err)
 			} else {
@@ -219,6 +255,7 @@ func refreshCmd() *cobra.Command {
 		Use:   "refresh",
 		Short: "Refresh tokens",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			debugLog("Loading configuration")
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
@@ -231,12 +268,14 @@ func refreshCmd() *cobra.Command {
 				},
 			})
 
+			debugLog("Loading cached tokens from: %s", cfg.Auth.CachePath)
 			cachedToken, err := tokenCache.Load()
 			if err != nil {
 				return fmt.Errorf("no cached tokens found: %w", err)
 			}
 
 			fmt.Println("Refreshing tokens...")
+			debugLog("Using refresh token to obtain new access token")
 			ctx := context.Background()
 			newToken, err := tokenCache.Refresh(ctx, cachedToken.RefreshToken)
 			if err != nil {
@@ -247,9 +286,11 @@ func refreshCmd() *cobra.Command {
 				return fmt.Errorf("failed to save refreshed tokens: %w", err)
 			}
 
+			debugLog("Tokens refreshed and saved")
 			fmt.Println("✓ Tokens refreshed")
 
 			// Update kubeconfig with new tokens
+			debugLog("Updating kubeconfig with new tokens")
 			if cfg.Auth.Mode == "oidc" {
 				oidcConfig := &kubeconfig.OIDCConfig{
 					IssuerURL:    cfg.Keycloak.IssuerURL,
